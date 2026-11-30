@@ -57,6 +57,11 @@ has already been imported.
   one muted `Usage unavailable` line with no error detail. While the card is the
   active selection, a failed or hung collection is retried after 5 s, 15 s and
   30 s, then every 60 s; retries stop on success or when the card is deselected.
+  The first two failures that return in under 1 s never reached the CLI (the
+  host was still reloading the plugin after idle), so they retry after 1 s and
+  2 s instead and do not use up that sequence. An attempt still pending after
+  35 s by the wall clock is abandoned on the next input, even if the machine
+  slept and its timer never fired.
   Collection starts on every (re)selection; later input, terminal focus,
   route/session change and model-step completion start one only if 60 seconds
   have passed since the previous attempt started. When every window of the
