@@ -272,7 +272,7 @@ the Ollama adapter.
 | Behavior | Value |
 | --- | --- |
 | Ordinary activity freshness threshold | `60_000` ms since last full success; initial sidebar activation loads once (ordinary providers only) |
-| `claude-agent` sidebar collection | Starts on every (re)selection; later triggers only if `60_000` ms have passed since the previous attempt started (failed attempts count; step completion does not bypass); one at a time; failed or hung attempts retried after 5 s, 15 s, 30 s, then every 60 s while selected; each attempt abandoned after 35 s |
+| `claude-agent` sidebar collection | Starts on every (re)selection; later triggers only if `60_000` ms have passed since the previous attempt started (failed attempts count; step completion does not bypass); one at a time; failed or hung attempts retried after 5 s, 15 s, 30 s, then every 60 s while selected (the first two failures under 1 s retry after 1 s and 2 s instead); each attempt abandoned after 35 s, also by wall clock on the next trigger |
 | Automatic successful-read polling | None; activity/completion driven |
 | Minimum spacing between request starts for one provider/account | `15_000` ms |
 | Request timeout | `10_000` ms |
@@ -432,8 +432,11 @@ prompt's currently selected provider. The exception is `claude-agent`: see
   remains does it keep its header and show one muted `Usage unavailable` line
   with no error detail.
 - While the card is the active selection, a failed or hung collection is retried
-  after 5 s, 15 s and 30 s, then every 60 s. Retries stop on success or when the
-  card is deselected, and each attempt is abandoned after 35 s.
+  after 5 s, 15 s and 30 s, then every 60 s. The first two failures that return
+  in under 1 s (the CLI never ran, typically a plugin reload after idle) retry
+  after 1 s and 2 s instead and do not advance that sequence. Retries stop on
+  success or when the card is deselected, and each attempt is abandoned after
+  35 s, including by wall clock on the next input after a sleep.
 - Clicking the card opens the full usage page, like other sidebar cards.
 - Each collection may run user/home-level Claude Code hooks, as described in
   [Claude Code local CLI source](#claude-code-local-cli-source).

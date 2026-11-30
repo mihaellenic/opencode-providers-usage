@@ -16,6 +16,14 @@ export const CLAUDE_SIDEBAR_RETRY_DELAYS_MS = [
 ] as const;
 /** A collection that has not settled by then is treated as failed. */
 export const CLAUDE_SIDEBAR_ATTEMPT_TIMEOUT_MS = 35_000;
+/**
+ * A failure that settles faster than the CLI can start (it takes over a
+ * second) never ran it: the host was still reloading the plugin, or the
+ * request was cut. It says nothing about the CLI, so it retries sooner.
+ */
+export const CLAUDE_SIDEBAR_QUICK_FAILURE_MS = 1_000;
+/** Retry delays for consecutive quick failures; after these the normal backoff applies. */
+export const CLAUDE_SIDEBAR_QUICK_RETRY_DELAYS_MS = [1_000, 2_000] as const;
 
 export type ClaudeSidebarState =
 	| { status: "loading" }
@@ -43,10 +51,14 @@ const FAILED: ClaudeSidebarState = { status: "failed" };
  *
  * A failed collection keeps the last good figures while at least one window
  * has not reset yet, so a lost reply after sleep does not blank the card, and
- * schedules a retry with backoff (5s, 15s, 30s, then every 60s). Retries are
- * single-flight and only run while the provider is selected; a success resets
- * the backoff. Every attempt is bounded by a watchdog timer, so a collection
- * that never settles cannot hold the single-flight slot forever.
+ * schedules a retry with backoff (5s, 15s, 30s, then every 60s). The first two
+ * failures that settle in under a second never reached the CLI, so they retry
+ * after 1s and 2s without advancing that backoff. Retries are single-flight
+ * and only run while the provider is selected; a success resets the backoff.
+ * Every attempt is bounded by a watchdog timer, so a collection that never
+ * settles cannot hold the single-flight slot forever. Timers stop across
+ * sleep, so a trigger also abandons an attempt whose wall-clock age is past
+ * that bound.
  */
 export function createClaudeSidebarController(options: {
 	collect(signal: AbortSignal): Promise<ClaudeUsage | null>;
@@ -63,8 +75,10 @@ export function createClaudeSidebarController(options: {
 	let lastAttemptStart: number | undefined;
 	let lastReady: ClaudeUsage | undefined;
 	let failures = 0;
+	let quickFailures = 0;
 	let retry: unknown | undefined;
 	let watchdog: unknown | undefined;
+	let abandonAttempt: (() => void) | undefined;
 
 	const setState = (next: ClaudeSidebarState): void => {
 		if (next === state) return;
@@ -84,19 +98,15 @@ export function createClaudeSidebarController(options: {
 		watchdog = undefined;
 	};
 
-	const scheduleRetry = (): void => {
+	const scheduleRetry = (delay: number): void => {
 		if (disposed || !active) return;
 		clearRetry();
-		const delay =
-			CLAUDE_SIDEBAR_RETRY_DELAYS_MS[
-				Math.min(failures, CLAUDE_SIDEBAR_RETRY_DELAYS_MS.length) - 1
-			] ?? CLAUDE_SIDEBAR_RETRY_CAP_MS;
 		retry = options.setTimer(() => {
 			retry = undefined;
 			if (disposed || !active) return;
 			// A slow attempt still owns the slot; try again after the same delay.
 			if (inFlight !== undefined) {
-				scheduleRetry();
+				scheduleRetry(delay);
 				return;
 			}
 			start();
@@ -106,12 +116,33 @@ export function createClaudeSidebarController(options: {
 	const succeed = (usage: ClaudeUsage): void => {
 		lastReady = usage;
 		failures = 0;
+		quickFailures = 0;
 		clearRetry();
 		setState({ status: "ready", usage });
 	};
 
-	const fail = (): void => {
+	/** Delay before the next attempt; counts the failure that was just seen. */
+	const nextRetryDelay = (): number => {
+		const quick =
+			lastAttemptStart !== undefined &&
+			options.now() - lastAttemptStart < CLAUDE_SIDEBAR_QUICK_FAILURE_MS;
+		if (quick && quickFailures < CLAUDE_SIDEBAR_QUICK_RETRY_DELAYS_MS.length) {
+			quickFailures += 1;
+			return (
+				CLAUDE_SIDEBAR_QUICK_RETRY_DELAYS_MS[quickFailures - 1] ??
+				CLAUDE_SIDEBAR_RETRY_CAP_MS
+			);
+		}
 		failures += 1;
+		return (
+			CLAUDE_SIDEBAR_RETRY_DELAYS_MS[
+				Math.min(failures, CLAUDE_SIDEBAR_RETRY_DELAYS_MS.length) - 1
+			] ?? CLAUDE_SIDEBAR_RETRY_CAP_MS
+		);
+	};
+
+	const fail = (): void => {
+		const delay = nextRetryDelay();
 		// A lost reply is not evidence that the figures expired; keep them while
 		// at least one window still has a future reset.
 		if (
@@ -124,7 +155,7 @@ export function createClaudeSidebarController(options: {
 		} else {
 			setState(FAILED);
 		}
-		scheduleRetry();
+		scheduleRetry(delay);
 	};
 
 	const start = (): void => {
@@ -134,15 +165,21 @@ export function createClaudeSidebarController(options: {
 		let settled = false;
 		inFlight = controller;
 		lastAttemptStart = options.now();
-		watchdog = options.setTimer(() => {
-			watchdog = undefined;
+		const abandon = (): void => {
 			if (settled) return;
 			settled = true;
+			clearWatchdog();
 			// A reply lost across sleep never arrives; stop waiting on it.
 			controller.abort();
 			if (request !== generation) return;
 			inFlight = undefined;
+			abandonAttempt = undefined;
 			fail();
+		};
+		abandonAttempt = abandon;
+		watchdog = options.setTimer(() => {
+			watchdog = undefined;
+			abandon();
 		}, CLAUDE_SIDEBAR_ATTEMPT_TIMEOUT_MS);
 		const settle = (usage: ClaudeUsage | null): void => {
 			if (settled || request !== generation || controller.signal.aborted)
@@ -150,6 +187,7 @@ export function createClaudeSidebarController(options: {
 			settled = true;
 			clearWatchdog();
 			inFlight = undefined;
+			abandonAttempt = undefined;
 			if (usage === null) {
 				fail();
 				return;
@@ -168,6 +206,7 @@ export function createClaudeSidebarController(options: {
 		clearWatchdog();
 		inFlight?.abort();
 		inFlight = undefined;
+		abandonAttempt = undefined;
 		generation += 1;
 	};
 
@@ -177,6 +216,7 @@ export function createClaudeSidebarController(options: {
 			active = next;
 			clearRetry();
 			failures = 0;
+			quickFailures = 0;
 			if (next) {
 				setState(LOADING);
 				start();
@@ -186,7 +226,19 @@ export function createClaudeSidebarController(options: {
 			setState(LOADING);
 		},
 		trigger() {
-			if (!active || disposed || inFlight !== undefined) return;
+			if (!active || disposed) return;
+			if (inFlight !== undefined) {
+				// The watchdog timer pauses while the machine sleeps, so an attempt
+				// from before the sleep can outlive its bound by hours. The wall
+				// clock still shows it.
+				if (
+					lastAttemptStart === undefined ||
+					options.now() - lastAttemptStart < CLAUDE_SIDEBAR_ATTEMPT_TIMEOUT_MS
+				)
+					return;
+				abandonAttempt?.();
+				if (inFlight !== undefined) return;
+			}
 			if (
 				lastAttemptStart !== undefined &&
 				options.now() - lastAttemptStart < CLAUDE_SIDEBAR_FLOOR_MS
