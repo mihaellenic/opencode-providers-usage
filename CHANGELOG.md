@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.2](https://github.com/mihaellenic/opencode-providers-usage/compare/v0.2.1...v0.2.2) (2026-11-30)
+
+
+### Bug Fixes
+
+* **ui:** retry the Claude sidebar sooner after idle and across sleep ([9e68abb](https://github.com/mihaellenic/opencode-providers-usage/commit/9e68abb3a47af30c466e47daf51acea389b742a2))
+* **ui:** retry the Claude sidebar sooner after idle and across sleep ([8418015](https://github.com/mihaellenic/opencode-providers-usage/commit/8418015bc2b15dcf086313da93d3154b724ccebf))
+
 ## [0.2.1](https://github.com/mihaellenic/opencode-providers-usage/compare/v0.2.0...v0.2.1) (2026-11-26)
 
 
