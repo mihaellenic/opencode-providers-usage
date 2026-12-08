@@ -691,7 +691,8 @@ async function main(): Promise<void> {
 		assert.equal(quotaCalls.length, 0);
 		console.log("claude-sidebar-live: floor-and-single-flight");
 
-		// c. Step completion is a trigger too, so it obeys the same floor.
+		// c. A step end collects at the 15s completion floor, with one trailing
+		// collect when it lands inside that floor.
 		const emitStep = (name: string, id: string) =>
 			stepEvents.get(name)?.({
 				data: {
@@ -702,20 +703,33 @@ async function main(): Promise<void> {
 			});
 		emitStep("session.step.started", "early");
 		await settle();
-		clock += 30_000;
+		clock += 10_000;
 		emitStep("session.step.ended", "early");
 		await settle();
 		assert.equal(claudeCalls.length, 2);
-		clock += 30_000;
+		await advanceClock(4_999);
+		assert.equal(claudeCalls.length, 2);
+		await advanceClock(1);
+		assert.equal(claudeCalls.length, 3);
+		callAt(claudeCalls, 2).resolve(usageAt(55, 60));
+		await waitForFrame((frame) => frame.includes("55%"));
+		// Keypress and focus inside the 60s trigger floor add nothing.
+		clock += 15_000;
+		keyInput.emit("keypress");
+		renderer.emit("focus");
+		await settle();
+		assert.equal(claudeCalls.length, 3);
+		// A step end at or after the completion floor collects at once.
+		clock += 1_000;
 		emitStep("session.step.started", "late");
 		emitStep("session.step.ended", "late");
 		await settle();
-		assert.equal(claudeCalls.length, 3);
+		assert.equal(claudeCalls.length, 4);
 		assert.equal(quotaCalls.length, 0);
 		console.log("claude-sidebar-live: step-floor");
 
 		// d. The countdown repaints on the display timer and never collects.
-		callAt(claudeCalls, 2).resolve(usageAt(20, 30, clock + 45_000));
+		callAt(claudeCalls, 3).resolve(usageAt(20, 30, clock + 45_000));
 		const countdown = await waitForFrame((frame) => frame.includes("20%"));
 		const beforeTick = resetLine(countdown);
 		assert.ok(beforeTick.includes("resets"));
@@ -724,7 +738,7 @@ async function main(): Promise<void> {
 			(frame) => resetLine(frame) !== beforeTick,
 		);
 		assert.ok(ticked.includes("20%"));
-		assert.equal(claudeCalls.length, 3);
+		assert.equal(claudeCalls.length, 4);
 		assert.equal(quotaCalls.length, 0);
 		console.log("claude-sidebar-live: countdown-tick");
 
@@ -734,8 +748,8 @@ async function main(): Promise<void> {
 		clock += 61_000;
 		keyInput.emit("keypress");
 		await settle();
-		assert.equal(claudeCalls.length, 4);
-		callAt(claudeCalls, 3).resolve(null);
+		assert.equal(claudeCalls.length, 5);
+		callAt(claudeCalls, 4).resolve(null);
 		const kept = await waitForFrame((frame) => frame.includes("20%"));
 		assert.ok(kept.includes("Claude Code"));
 		assert.ok(kept.includes("30%"));
@@ -744,8 +758,8 @@ async function main(): Promise<void> {
 		clock += 2 * 86_400_000;
 		keyInput.emit("keypress");
 		await settle();
-		assert.equal(claudeCalls.length, 5);
-		callAt(claudeCalls, 4).resolve(null);
+		assert.equal(claudeCalls.length, 6);
+		callAt(claudeCalls, 5).resolve(null);
 		const unavailable = await waitForFrame((frame) =>
 			frame.includes("Usage unavailable"),
 		);
@@ -759,8 +773,8 @@ async function main(): Promise<void> {
 		clock += 61_000;
 		keyInput.emit("keypress");
 		await settle();
-		assert.equal(claudeCalls.length, 6);
-		callAt(claudeCalls, 5).resolve(usageAt(37, 47));
+		assert.equal(claudeCalls.length, 7);
+		callAt(claudeCalls, 6).resolve(usageAt(37, 47));
 		await waitForFrame((frame) => frame.includes("37%"));
 		const callsBeforeClick = claudeCalls.length;
 		await setup.mockMouse.click(3, 1);
@@ -774,15 +788,15 @@ async function main(): Promise<void> {
 		clock += 61_000;
 		keyInput.emit("keypress");
 		await settle();
-		assert.equal(claudeCalls.length, 7);
+		assert.equal(claudeCalls.length, 8);
 		setSelected({ providerID: "beta", modelID: "model-b" });
 		await settle();
-		assert.equal(callAt(claudeCalls, 6).signal.aborted, true);
-		assert.equal(claudeCalls.length, 7);
+		assert.equal(callAt(claudeCalls, 7).signal.aborted, true);
+		assert.equal(claudeCalls.length, 8);
 		setSelected({ providerID: "claude-agent", modelID: "claude-sonnet" });
 		await settle();
-		assert.equal(claudeCalls.length, 8);
-		assert.equal(callAt(claudeCalls, 7).signal.aborted, false);
+		assert.equal(claudeCalls.length, 9);
+		assert.equal(callAt(claudeCalls, 8).signal.aborted, false);
 		assert.ok(
 			quotaCalls.every((call) => call.providerID !== "claude-agent"),
 			"claude-agent never reads the generic quota RPC",
@@ -792,7 +806,7 @@ async function main(): Promise<void> {
 		await setup.dispose();
 		setup = undefined;
 		dispose();
-		assert.equal(callAt(claudeCalls, 7).signal.aborted, true);
+		assert.equal(callAt(claudeCalls, 8).signal.aborted, true);
 		assert.equal(slotDisposals, 1);
 		assert.equal(eventDisposals, 3);
 		assert.equal(pushDisposals, 1);

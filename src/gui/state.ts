@@ -533,7 +533,7 @@ export function createUsageController(deps: {
 				if (disposed || !visible) return;
 				if (view === "summary") {
 					const id = selected();
-					// Claude Code is never polled while idle.
+					// The Claude Code card owns its own collection and poll.
 					if (id !== undefined && id !== CLAUDE_AGENT_PROVIDER_ID)
 						driver?.completed(id);
 					return;
@@ -609,7 +609,8 @@ export function createUsageController(deps: {
 				case "step-failed": {
 					if (!relevant(event.providerID)) break;
 					if (event.providerID === CLAUDE_AGENT_PROVIDER_ID) {
-						claudeSidebar.trigger();
+						if (event.kind === "step-started") claudeSidebar.trigger();
+						else claudeSidebar.completed();
 						break;
 					}
 					if (event.kind === "step-started") driver?.activity(event.providerID);

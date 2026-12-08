@@ -2,7 +2,9 @@ import { describe, expect, test } from "bun:test";
 import type { ClaudeUsage } from "../../src/claude-code/usage";
 import {
 	CLAUDE_SIDEBAR_ATTEMPT_TIMEOUT_MS,
+	CLAUDE_SIDEBAR_COMPLETION_FLOOR_MS,
 	CLAUDE_SIDEBAR_FLOOR_MS,
+	CLAUDE_SIDEBAR_POLL_MS,
 	CLAUDE_SIDEBAR_QUICK_FAILURE_MS,
 	CLAUDE_SIDEBAR_RETRY_CAP_MS,
 	type ClaudeSidebarState,
@@ -69,8 +71,12 @@ function harness() {
 			(handle as FakeTimer).cancelled = true;
 		},
 	});
-	const pendingTimers = () =>
+	const isPoll = (timer: FakeTimer) => timer.delay === CLAUDE_SIDEBAR_POLL_MS;
+	const allTimers = () =>
 		timers.filter((timer) => !timer.cancelled && !timer.fired);
+	/** Poll timers are filtered out of the exact delay assertions. */
+	const pendingTimers = () => allTimers().filter((timer) => !isPoll(timer));
+	const pollTimers = () => allTimers().filter(isPoll);
 	const fire = (timer: FakeTimer) => {
 		timer.fired = true;
 		fired.push(timer.delay);
@@ -80,7 +86,7 @@ function harness() {
 		a.at - b.at || timers.indexOf(a) - timers.indexOf(b);
 	const fireDue = () => {
 		for (;;) {
-			const due = pendingTimers()
+			const due = allTimers()
 				.filter((timer) => timer.at <= now)
 				.sort(byDeadline)[0];
 			if (due === undefined) return;
@@ -112,6 +118,9 @@ function harness() {
 			return next?.delay;
 		},
 		pendingTimers,
+		pollTimers,
+		allTimers,
+		fire,
 		pendingDelays: () => pendingTimers().map((timer) => timer.delay),
 		firedDelays: () => [...fired],
 	};
@@ -375,7 +384,7 @@ describe("claude sidebar controller", () => {
 		expect(h.pendingDelays()).toEqual([5_000]);
 
 		h.controller.select(false);
-		expect(h.pendingTimers()).toHaveLength(0);
+		expect(h.allTimers()).toHaveLength(0);
 		h.advance(5_000);
 		expect(h.pending).toHaveLength(1);
 		expect(h.controller.state()).toEqual({ status: "loading" });
@@ -393,7 +402,7 @@ describe("claude sidebar controller", () => {
 		expect(h.pendingDelays()).toEqual([5_000]);
 
 		h.controller.dispose();
-		expect(h.pendingTimers()).toHaveLength(0);
+		expect(h.allTimers()).toHaveLength(0);
 
 		// Deselecting a hung attempt also cancels its watchdog.
 		const hungHarness = harness();
@@ -402,7 +411,7 @@ describe("claude sidebar controller", () => {
 			CLAUDE_SIDEBAR_ATTEMPT_TIMEOUT_MS,
 		]);
 		hungHarness.controller.select(false);
-		expect(hungHarness.pendingTimers()).toHaveLength(0);
+		expect(hungHarness.allTimers()).toHaveLength(0);
 		expect(hungHarness.pending[0]?.signal.aborted).toBe(true);
 		hungHarness.controller.dispose();
 	});
@@ -441,7 +450,7 @@ describe("claude sidebar controller", () => {
 
 		// Once inactive, the retry is cancelled and never collects.
 		h.controller.select(false);
-		expect(h.pendingTimers()).toHaveLength(0);
+		expect(h.allTimers()).toHaveLength(0);
 		h.advance(CLAUDE_SIDEBAR_RETRY_CAP_MS);
 		expect(h.pending).toHaveLength(3);
 		h.controller.dispose();
@@ -552,6 +561,355 @@ describe("claude sidebar controller", () => {
 			usage: usage(12),
 		});
 		slept.controller.dispose();
+	});
+
+	test("completed() makes no call while hidden or disposed", async () => {
+		const h = harness();
+		h.controller.completed();
+		h.advance(CLAUDE_SIDEBAR_COMPLETION_FLOOR_MS);
+		expect(h.pending).toHaveLength(0);
+		expect(h.allTimers()).toHaveLength(0);
+
+		h.controller.select(true);
+		h.pending[0]?.resolve(usage(1));
+		await h.flush();
+		h.controller.select(false);
+		h.controller.completed();
+		h.advance(CLAUDE_SIDEBAR_COMPLETION_FLOOR_MS);
+		expect(h.pending).toHaveLength(1);
+		expect(h.allTimers()).toHaveLength(0);
+
+		h.controller.select(true);
+		h.pending[1]?.resolve(usage(1));
+		await h.flush();
+		h.controller.dispose();
+		h.controller.completed();
+		h.advance(CLAUDE_SIDEBAR_COMPLETION_FLOOR_MS);
+		expect(h.pending).toHaveLength(2);
+		expect(h.allTimers()).toHaveLength(0);
+	});
+
+	test("completed() collects after the completion floor though the trigger floor has not passed", async () => {
+		const h = harness();
+		h.controller.select(true);
+		h.pending[0]?.resolve(usage(1));
+		await h.flush();
+
+		h.advance(CLAUDE_SIDEBAR_COMPLETION_FLOOR_MS);
+		h.controller.trigger();
+		expect(h.pending).toHaveLength(1);
+		h.controller.completed();
+		expect(h.pending).toHaveLength(2);
+		h.pending[1]?.resolve(usage(2));
+		await h.flush();
+		expect(h.controller.state()).toEqual({ status: "ready", usage: usage(2) });
+		h.controller.dispose();
+	});
+
+	test("completed() inside the floor leaves one trailing timer for the rest of it", async () => {
+		const h = harness();
+		h.controller.select(true);
+		h.pending[0]?.resolve(usage(1));
+		await h.flush();
+
+		h.advance(4_000);
+		h.controller.completed();
+		h.controller.completed();
+		h.controller.completed();
+		expect(h.pendingDelays()).toEqual([
+			CLAUDE_SIDEBAR_COMPLETION_FLOOR_MS - 4_000,
+		]);
+		expect(h.pending).toHaveLength(1);
+
+		h.advance(CLAUDE_SIDEBAR_COMPLETION_FLOOR_MS - 4_000 - 1);
+		expect(h.pending).toHaveLength(1);
+		h.advance(1);
+		expect(h.pending).toHaveLength(2);
+		expect(h.pendingDelays()).toEqual([CLAUDE_SIDEBAR_ATTEMPT_TIMEOUT_MS]);
+		h.pending[1]?.resolve(usage(2));
+		await h.flush();
+		expect(h.controller.state()).toEqual({ status: "ready", usage: usage(2) });
+		h.controller.dispose();
+	});
+
+	test("completed() while in flight waits for the settle and then collects once", async () => {
+		const h = harness();
+		h.controller.select(true);
+		h.controller.completed();
+		h.controller.completed();
+		expect(h.pending).toHaveLength(1);
+
+		h.advance(CLAUDE_SIDEBAR_COMPLETION_FLOOR_MS);
+		h.pending[0]?.resolve(usage(1));
+		await h.flush();
+		expect(h.pending).toHaveLength(2);
+		h.pending[1]?.resolve(usage(2));
+		await h.flush();
+		expect(h.controller.state()).toEqual({ status: "ready", usage: usage(2) });
+		h.controller.dispose();
+
+		// Inside the floor the second run waits for the rest of it.
+		const early = harness();
+		early.controller.select(true);
+		early.controller.completed();
+		early.advance(5_000);
+		early.pending[0]?.resolve(usage(1));
+		await early.flush();
+		expect(early.pending).toHaveLength(1);
+		expect(early.pendingDelays()).toEqual([
+			CLAUDE_SIDEBAR_COMPLETION_FLOOR_MS - 5_000,
+		]);
+		early.advance(CLAUDE_SIDEBAR_COMPLETION_FLOOR_MS - 5_000);
+		expect(early.pending).toHaveLength(2);
+		early.pending[1]?.resolve(usage(2));
+		await early.flush();
+		expect(early.controller.state()).toEqual({
+			status: "ready",
+			usage: usage(2),
+		});
+		early.controller.dispose();
+	});
+
+	test("a start that wins clears the pending trailing run", async () => {
+		const h = harness();
+		h.controller.select(true);
+		h.pending[0]?.resolve(usage(1));
+		await h.flush();
+
+		h.advance(5_000);
+		h.controller.completed();
+		expect(h.pendingDelays()).toEqual([
+			CLAUDE_SIDEBAR_COMPLETION_FLOOR_MS - 5_000,
+		]);
+
+		// The clock passes the trigger floor without firing the trailing timer.
+		h.jump(CLAUDE_SIDEBAR_FLOOR_MS);
+		h.controller.trigger();
+		expect(h.pending).toHaveLength(2);
+		expect(h.pendingDelays()).toEqual([CLAUDE_SIDEBAR_ATTEMPT_TIMEOUT_MS]);
+		h.pending[1]?.resolve(usage(2));
+		await h.flush();
+		h.controller.dispose();
+	});
+
+	test("hiding or disposing cancels the trailing run", async () => {
+		const h = harness();
+		h.controller.select(true);
+		h.pending[0]?.resolve(usage(1));
+		await h.flush();
+
+		h.advance(1_000);
+		h.controller.completed();
+		expect(h.pendingDelays()).toEqual([
+			CLAUDE_SIDEBAR_COMPLETION_FLOOR_MS - 1_000,
+		]);
+		h.controller.select(false);
+		expect(h.allTimers()).toHaveLength(0);
+		h.advance(CLAUDE_SIDEBAR_COMPLETION_FLOOR_MS);
+		expect(h.pending).toHaveLength(1);
+
+		h.controller.select(true);
+		h.pending[1]?.resolve(usage(2));
+		await h.flush();
+		h.advance(1_000);
+		h.controller.completed();
+		expect(h.pendingDelays()).toEqual([
+			CLAUDE_SIDEBAR_COMPLETION_FLOOR_MS - 1_000,
+		]);
+		h.controller.dispose();
+		expect(h.allTimers()).toHaveLength(0);
+		h.advance(CLAUDE_SIDEBAR_COMPLETION_FLOOR_MS);
+		expect(h.pending).toHaveLength(2);
+	});
+
+	test("a completion-started attempt keeps the 60s floor for triggers", async () => {
+		const h = harness();
+		h.controller.select(true);
+		h.pending[0]?.resolve(usage(1));
+		await h.flush();
+
+		h.advance(CLAUDE_SIDEBAR_COMPLETION_FLOOR_MS);
+		h.controller.completed();
+		expect(h.pending).toHaveLength(2);
+		h.pending[1]?.resolve(usage(2));
+		await h.flush();
+
+		h.advance(CLAUDE_SIDEBAR_FLOOR_MS - 1);
+		h.controller.trigger();
+		expect(h.pending).toHaveLength(2);
+		h.advance(1);
+		h.controller.trigger();
+		expect(h.pending).toHaveLength(3);
+		h.controller.dispose();
+	});
+
+	test("the idle poll is armed on start, single, and re-armed by each start", async () => {
+		const h = harness();
+		h.controller.select(true);
+		expect(h.pollTimers()).toHaveLength(1);
+		expect(h.pollTimers()[0]?.delay).toBe(CLAUDE_SIDEBAR_POLL_MS);
+		h.pending[0]?.resolve(usage(1));
+		await h.flush();
+
+		h.advance(CLAUDE_SIDEBAR_FLOOR_MS);
+		h.controller.trigger();
+		expect(h.pollTimers()).toHaveLength(1);
+		expect(h.pollTimers()[0]?.at).toBe(h.now() + CLAUDE_SIDEBAR_POLL_MS);
+		h.pending[1]?.resolve(usage(2));
+		await h.flush();
+		h.controller.dispose();
+	});
+
+	test("the idle poll collects once when nothing else is running", async () => {
+		const h = harness();
+		h.controller.select(true);
+		h.pending[0]?.resolve(usage(1));
+		await h.flush();
+
+		h.advance(CLAUDE_SIDEBAR_POLL_MS);
+		expect(h.pending).toHaveLength(2);
+		expect(h.pollTimers()).toHaveLength(1);
+		h.pending[1]?.resolve(usage(2));
+		await h.flush();
+		expect(h.controller.state()).toEqual({ status: "ready", usage: usage(2) });
+		h.controller.dispose();
+	});
+
+	test("a poll that finds an attempt in flight re-arms without overlapping", async () => {
+		const h = harness();
+		h.controller.select(true);
+		// The watchdog timer never fired and the attempt is younger than the
+		// bound, so it still owns the slot when the poll falls due.
+		h.jump(CLAUDE_SIDEBAR_ATTEMPT_TIMEOUT_MS - 1);
+		const poll = h.pollTimers()[0];
+		if (poll !== undefined) h.fire(poll);
+		expect(h.pending).toHaveLength(1);
+		expect(h.pendingDelays()).toEqual([CLAUDE_SIDEBAR_ATTEMPT_TIMEOUT_MS]);
+		expect(h.pollTimers()).toHaveLength(1);
+		expect(h.pollTimers()[0]?.at).toBe(h.now() + CLAUDE_SIDEBAR_POLL_MS);
+		h.controller.dispose();
+	});
+
+	test("a poll abandons an attempt older than the bound by wall clock, even though its timer never fired", async () => {
+		const h = harness();
+		h.controller.select(true);
+		const lost = h.pending[0];
+
+		// A long sleep: the watchdog never fired, but the poll falls due and
+		// the abandoned attempt's retry is cleared by the collection it starts.
+		h.jump(6 * 3_600_000);
+		const poll = h.pollTimers()[0];
+		if (poll !== undefined) h.fire(poll);
+		expect(lost?.signal.aborted).toBe(true);
+		expect(h.pending).toHaveLength(2);
+		expect(h.pendingDelays()).toEqual([CLAUDE_SIDEBAR_ATTEMPT_TIMEOUT_MS]);
+
+		// The lost attempt's late reply is dropped; the new one is applied.
+		lost?.resolve(usage(99));
+		await h.flush();
+		expect(h.controller.state()).toEqual({ status: "failed" });
+		h.pending[1]?.resolve(usage(12));
+		await h.flush();
+		expect(h.controller.state()).toEqual({
+			status: "ready",
+			usage: usage(12),
+		});
+		h.controller.dispose();
+	});
+
+	test("hiding or disposing clears the idle poll, and it is never armed while hidden", async () => {
+		const h = harness();
+		h.controller.trigger();
+		h.advance(CLAUDE_SIDEBAR_POLL_MS);
+		h.controller.completed();
+		expect(h.pollTimers()).toHaveLength(0);
+		expect(h.allTimers()).toHaveLength(0);
+
+		h.controller.select(true);
+		expect(h.pollTimers()).toHaveLength(1);
+		h.controller.select(false);
+		expect(h.allTimers()).toHaveLength(0);
+		h.controller.select(true);
+		h.pending[1]?.resolve(usage(1));
+		await h.flush();
+		h.controller.dispose();
+		expect(h.allTimers()).toHaveLength(0);
+	});
+
+	test("retries re-arm the poll so a failing run never polls on top", async () => {
+		const h = harness();
+		h.controller.select(true);
+		h.jump(CLAUDE_SIDEBAR_QUICK_FAILURE_MS);
+		h.pending[0]?.resolve(null);
+		await h.flush();
+		expect(h.pendingDelays()).toEqual([5_000]);
+		expect(h.pollTimers()).toHaveLength(1);
+
+		h.advance(5_000);
+		expect(h.pending).toHaveLength(2);
+		expect(h.pollTimers()).toHaveLength(1);
+		expect(h.pollTimers()[0]?.at).toBe(h.now() + CLAUDE_SIDEBAR_POLL_MS);
+		h.jump(CLAUDE_SIDEBAR_QUICK_FAILURE_MS);
+		h.pending[1]?.resolve(null);
+		await h.flush();
+		expect(h.pollTimers()).toHaveLength(1);
+		h.controller.dispose();
+	});
+
+	test("completed() abandons an attempt older than the bound by wall clock", async () => {
+		const h = harness();
+		h.controller.select(true);
+		const stale = h.pending[0];
+
+		h.jump(CLAUDE_SIDEBAR_ATTEMPT_TIMEOUT_MS);
+		h.controller.completed();
+		expect(stale?.signal.aborted).toBe(true);
+		expect(h.controller.state()).toEqual({ status: "failed" });
+		expect(h.pending).toHaveLength(1);
+		expect(h.pendingDelays()).toEqual([5_000]);
+		h.controller.dispose();
+	});
+
+	test("completed() while a retry is pending leaves it alone and its attempt runs", async () => {
+		const h = harness();
+		h.controller.select(true);
+		h.jump(CLAUDE_SIDEBAR_QUICK_FAILURE_MS);
+		h.pending[0]?.resolve(null);
+		await h.flush();
+		expect(h.pendingDelays()).toEqual([5_000]);
+
+		h.controller.completed();
+		expect(h.pending).toHaveLength(1);
+		expect(h.pendingDelays()).toEqual([5_000]);
+		h.advance(5_000);
+		expect(h.pending).toHaveLength(2);
+		h.pending[1]?.resolve(usage(1));
+		await h.flush();
+		expect(h.controller.state()).toEqual({ status: "ready", usage: usage(1) });
+		h.controller.dispose();
+	});
+
+	test("completed() during an outage does not shorten the 5/15/30/60s backoff", async () => {
+		const h = harness();
+		h.controller.select(true);
+		h.jump(CLAUDE_SIDEBAR_QUICK_FAILURE_MS);
+		h.pending[0]?.resolve(null);
+		await h.flush();
+
+		for (const delay of [5_000, 15_000, 30_000, 60_000]) {
+			expect(h.pendingDelays()).toEqual([delay]);
+			h.controller.completed();
+			expect(h.pendingDelays()).toEqual([delay]);
+			const before = h.pending.length;
+			h.advance(delay);
+			expect(h.pending).toHaveLength(before + 1);
+			h.jump(CLAUDE_SIDEBAR_QUICK_FAILURE_MS);
+			h.pending[before]?.resolve(null);
+			await h.flush();
+			expect(h.controller.state()).toEqual({ status: "failed" });
+		}
+		expect(h.pendingDelays()).toEqual([CLAUDE_SIDEBAR_RETRY_CAP_MS]);
+		h.controller.dispose();
 	});
 });
 
