@@ -4,6 +4,8 @@
 [![license](https://img.shields.io/npm/l/opencode-providers-usage.svg)](https://github.com/mihaellenic/opencode-providers-usage/blob/main/LICENSE)
 [![made for OpenCode](https://img.shields.io/badge/made%20for-OpenCode%20V2-1024D3)](https://opencode.ai/docs/plugins/)
 
+Provider quota and usage for OpenCode: a sidebar card and dashboard showing only what each provider actually reports.
+
 **How much quota do you have left on each provider?**
 
 Provider quota for the OpenCode **terminal** and **desktop**: a sidebar card and a full-page dashboard showing only what each provider actually reports. No token estimates, guessed allowances, or inferred refills.
