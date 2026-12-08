@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, mock, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import type { ClaudeUsage } from "../../src/claude-code/usage";
@@ -275,6 +275,43 @@ test("activity observes keys/focus without contents and attributes/deduplicates 
 		observe: () => {},
 		dispose: () => {},
 	})();
+});
+
+test("a claude-agent step start refreshes that card, and other providers are untouched", () => {
+	const handlers = new Map<string, (event: unknown) => void>();
+	const activity = mock((_id: string) => {});
+	const context = {
+		ui: {
+			model: { current: () => ({ providerID: "selected", modelID: "m" }) },
+		},
+		data: {
+			on(name: string, handler: (event: unknown) => void) {
+				handlers.set(name, handler);
+				return () => handlers.delete(name);
+			},
+		},
+	} as unknown as QuotaTuiContext;
+	const dispose = subscribeQuotaActivity(context, {
+		begin: () => () => {},
+		activity,
+		completed: () => {},
+		observe: () => {},
+		dispose: () => {},
+	});
+	const emit = (id: string, providerID: string) =>
+		handlers.get("session.step.started")?.({
+			data: {
+				sessionID: "s",
+				assistantMessageID: id,
+				model: { providerID },
+			},
+		});
+	emit("one", "actual");
+	expect(activity).not.toHaveBeenCalled();
+	emit("two", "claude-agent");
+	expect(activity).toHaveBeenCalledTimes(1);
+	expect(activity).toHaveBeenCalledWith("claude-agent");
+	dispose();
 });
 
 function unsupportedRead(): QuotaRead {

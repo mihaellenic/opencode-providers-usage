@@ -272,9 +272,11 @@ the Ollama adapter.
 | Behavior | Value |
 | --- | --- |
 | Ordinary activity freshness threshold | `60_000` ms since last full success; initial sidebar activation loads once (ordinary providers only) |
-| `claude-agent` sidebar collection | Starts on every (re)selection; later triggers only if `60_000` ms have passed since the previous attempt started (failed attempts count; step completion does not bypass); one at a time; failed or hung attempts retried after 5 s, 15 s, 30 s, then every 60 s while selected (the first two failures under 1 s retry after 1 s and 2 s instead); each attempt abandoned after 35 s, also by wall clock on the next trigger |
-| Automatic successful-read polling | None; activity/completion driven |
+| `claude-agent` sidebar collection | Starts on every (re)selection; input, terminal focus, route/session change, model change and model-step start only if `60_000` ms have passed since the previous attempt started (failed attempts count); a model step ending or failing collects after `15_000` ms, with one deferred run when the step ends inside that floor; collections never overlap; a pending retry (5 s, 15 s, 30 s, then every 60 s; the first two failures under 1 s retry after 1 s and 2 s instead) is not shortened by a step end; each attempt abandoned after 35 s, also by wall clock on the next trigger |
+| Automatic successful-read polling | None for ordinary providers; the `claude-agent` sidebar polls every `300_000` ms while selected |
 | Minimum spacing between request starts for one provider/account | `15_000` ms |
+| Claude completion floor | `15_000` ms since the previous attempt started |
+| Claude idle poll | `300_000` ms while the `claude-agent` card is selected |
 | Request timeout | `10_000` ms |
 | Maximum snapshot age treated as current | `90_000` ms, or earlier at a reset boundary or companion-token expiry |
 | Transient-failure retries | Every `60_000` ms through the first three minutes, then capped backoff up to `300_000` ms; provider `Retry-After` wins when longer |
@@ -418,14 +420,25 @@ prompt's currently selected provider. The exception is `claude-agent`: see
   percentages and two reset instants.
 - Collection starts whenever `claude-agent` becomes selected, including every
   re-selection, and the card shows `Checking quota…` under its header until the
-  first result. Later keyboard input, terminal focus, route/session change and
-  model-step completion start a new collection only if at least 60 seconds have
-  passed since the previous attempt started, failed attempts included. Step
-  completion does not bypass this floor. At most one collection runs at a time.
-  Previous figures stay visible while a refresh runs.
-- Nothing polls after a successful read. Reset countdowns repaint on a display
-  timer without collecting again. When every window of the displayed reading
-  has reset, the card refreshes once, still subject to the 60-second floor.
+  first result. Later keyboard input, terminal focus, route/session change,
+  model change and model-step start collect only if at least 60 seconds have
+  passed since the previous attempt started, failed attempts included. At most
+  one collection runs at a time. Previous figures stay visible while a refresh
+  runs.
+- A model step ending or failing collects once at least 15 seconds have passed
+  since the previous attempt started. Inside that window one deferred collection
+  runs when the 15-second mark is reached, so the last step of a burst is
+  counted. Collections never overlap an in-flight attempt.
+- While a failed collection waits on its retry (1/2 s quick, then 5/15/30/60 s),
+  step ends do not shorten the delay.
+- While the card is selected and nothing else collects, one collection runs every
+  5 minutes (`300_000` ms), measured from the start of the previous attempt. Each
+  selected TUI spawns its own `claude -p /usage`; there is no cross-process
+  deduplication, so cost scales with the number of open TUIs. The poll stops when
+  the card is deselected.
+- Reset countdowns repaint on a display timer without collecting again. When
+  every window of the displayed reading has reset, the card refreshes once, still
+  subject to the 60-second floor.
 - On failure (missing or signed-out CLI, timeout, unsupported platform, or a
   server without the Claude Code usage RPC) the card keeps its last good reading
   while at least one quota window has not reset. Only when no current reading
@@ -436,18 +449,18 @@ prompt's currently selected provider. The exception is `claude-agent`: see
   in under 1 s (the CLI never ran, typically a plugin reload after idle) retry
   after 1 s and 2 s instead and do not advance that sequence. Retries stop on
   success or when the card is deselected, and each attempt is abandoned after
-  35 s, including by wall clock on the next input after a sleep.
+  35 s, including by wall clock on the next trigger or step end after a sleep.
 - Clicking the card opens the full usage page, like other sidebar cards.
 - Each collection may run user/home-level Claude Code hooks, as described in
   [Claude Code local CLI source](#claude-code-local-cli-source).
 - The experimental Desktop GUI shows the same card in its summary for
   `claude-agent`, under the same header, with the same rows and copy, and the
-  same 60-second collection floor. Its triggers are input, focus, model-step
-  events and a
-  model change within `claude-agent`, and the 60-second floor applies to all of
-  them. The summary makes no generic quota read for that ID and never polls
-  while idle. Clicking it opens the dashboard. This is covered by unit tests only;
-  it is not verified on a real Desktop host.
+  same collection rules. Its triggers are input, focus, model change within
+  `claude-agent` and step start, all under the 60-second floor; step ends use the
+  15-second floor with one deferred run, and a 5-minute poll runs while the card
+  is selected. The summary makes no generic quota read for that ID. Clicking it
+  opens the dashboard. This is covered by unit tests only; it is not verified on
+  a real Desktop host.
 
 ## Usage page presentation
 

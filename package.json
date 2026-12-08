@@ -1,6 +1,11 @@
 {
   "name": "opencode-providers-usage",
   "version": "0.2.2",
+  "description": "Provider quota and usage for OpenCode: a sidebar card and dashboard showing only what each provider actually reports.",
+  "keywords": [
+    "opencode",
+    "opencode-plugin"
+  ],
   "license": "MIT",
   "author": "Mihael Lenic",
   "repository": {
