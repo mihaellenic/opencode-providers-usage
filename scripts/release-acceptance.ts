@@ -12,7 +12,8 @@
  *   - install the tarball plus the host peers into a scratch consumer and import
  *     all four terminal export paths from that consumer; resolve the fifth,
  *     experimental GUI export (real Desktop loading is a separate release gate)
- *   - audit the consumer production tree with `npm audit --omit=dev --json`
+ *   - audit what the tarball alone installs, without the host peers, with
+ *     `npm audit --omit=dev --json`
  *   - preserve the validated tarball, artifact.json, and raw audit evidence in
  *     the explicit --output-dir
  *
@@ -1746,7 +1747,7 @@ function runAcceptance(
 
 		// 11. Consumer install: the tarball, the locked host peers, and an npm override
 		// that pins solid-js to the locked version. Strict peer resolution stays on.
-		// Nothing else is installed, and the consumer tree is audited in step 13.
+		// Nothing else is installed. Step 13 audits the package without these peers.
 		const consumer = join(scratch, "consumer");
 		mkdirSync(consumer, { recursive: true });
 		const bunLockText = readFileSync(join(source, "bun.lock"), "utf8");
@@ -1882,8 +1883,27 @@ function runAcceptance(
 			"./gui-experimental resolves inside consumer; real Desktop load NOT performed by acceptance and remains a release gate",
 		);
 
-		// 13. Advisory audit of the production consumer. Raw evidence is preserved.
-		const audit = exec(["npm", "audit", "--omit=dev", "--json"], consumer);
+		// 13. Advisory audit of what installing the package alone pulls in: a second
+		// consumer without the host peers or overrides. The host supplies those
+		// peers, so their advisories are not ours to gate on. Raw evidence is preserved.
+		const auditConsumer = join(scratch, "audit-consumer");
+		mkdirSync(auditConsumer, { recursive: true });
+		writeFileSync(
+			join(auditConsumer, "package.json"),
+			`${JSON.stringify(consumerManifest({}), null, 2)}\n`,
+		);
+		requireOk(
+			"consumer-audit",
+			"npm install tarball alone",
+			exec(
+				consumerInstallArgs({ consumer: auditConsumer, tarball, peers: [] }),
+				auditConsumer,
+			),
+		);
+		const audit = exec(
+			["npm", "audit", "--omit=dev", "--json"],
+			auditConsumer,
+		);
 		const auditJsonPath = join(outputDir, "npm-audit-omit-dev.json");
 		writeFileSync(auditJsonPath, audit.stdout);
 		if (audit.stderr.trim()) {
