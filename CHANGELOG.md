@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.4](https://github.com/mihaellenic/opencode-providers-usage/compare/v0.2.3...v0.2.4) (2026-12-22)
+
+
+### Bug Fixes
+
+* **claude-code:** parse /usage lines with the elapsed segment ([8479b31](https://github.com/mihaellenic/opencode-providers-usage/commit/8479b313f54a0a372303ea8d3d92b5965ef5b6d9))
+* **claude-code:** parse /usage lines with the elapsed segment ([4993d3d](https://github.com/mihaellenic/opencode-providers-usage/commit/4993d3d9f9a3aa5308884185c5ee5c7ad80410e3))
+* **deps:** make all host peers optional ([1e7c622](https://github.com/mihaellenic/opencode-providers-usage/commit/1e7c622ad15e1068141223f417bacf5f872671f5))
+* **deps:** make all host peers optional ([093e114](https://github.com/mihaellenic/opencode-providers-usage/commit/093e114ed278cd2b6bca541c0032600443f0ffb9))
+* **release:** audit only what installing the package pulls in ([db8cc9b](https://github.com/mihaellenic/opencode-providers-usage/commit/db8cc9b5ead786427b0efaa259aa4fa5094d107d))
+* **release:** audit only what installing the package pulls in ([ebc261c](https://github.com/mihaellenic/opencode-providers-usage/commit/ebc261c8a34e1330b14dde0da7be578a8bc64ab2))
+* **release:** pin optional host peers the lockfile no longer resolves ([fffbfb7](https://github.com/mihaellenic/opencode-providers-usage/commit/fffbfb7428800c562542ca31e0f3652ca7790c6d))
+
 ## [0.2.3](https://github.com/mihaellenic/opencode-providers-usage/compare/v0.2.2...v0.2.3) (2026-12-22)
 
 
