@@ -1081,9 +1081,18 @@ const escapeRegExp = (text: string): string =>
 	text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
- * Read each named package's top-level resolved version from bun.lock. Bun keys
- * top-level entries by bare name at four-space indent; nested copies are keyed
- * as "parent/name" and never match. A missing or ambiguous entry fails closed.
+ * The bun.lock pattern for one package's top-level entry. Bun keys those by
+ * bare name at four-space indent; nested copies are keyed as "parent/name" and
+ * never match.
+ */
+const topLevelEntryPattern = (name: string): RegExp => {
+	const escaped = escapeRegExp(name);
+	return new RegExp(`^ {4}"${escaped}": \\["${escaped}@([^"]+)"`, "gm");
+};
+
+/**
+ * Read each named package's top-level resolved version from bun.lock. A missing
+ * or ambiguous entry fails closed.
  */
 export function lockedVersions(
 	bunLockText: string,
@@ -1091,12 +1100,9 @@ export function lockedVersions(
 ): Map<string, string> {
 	const versions = new Map<string, string>();
 	for (const name of names) {
-		const escaped = escapeRegExp(name);
-		const pattern = new RegExp(
-			`^ {4}"${escaped}": \\["${escaped}@([^"]+)"`,
-			"gm",
+		const found = [...bunLockText.matchAll(topLevelEntryPattern(name))].map(
+			(match) => match[1],
 		);
-		const found = [...bunLockText.matchAll(pattern)].map((match) => match[1]);
 		if (found.length > 1)
 			throw new Error(
 				`multiple locked versions for ${name} in the source lockfile`,
@@ -1107,6 +1113,38 @@ export function lockedVersions(
 		versions.set(name, version);
 	}
 	return versions;
+}
+
+/** The only peer declaration that is already a single installable version. */
+const EXACT_PEER_VERSION = /^\d+\.\d+\.\d+$/;
+
+/**
+ * Resolve the version to install for each declared host peer. The source
+ * lockfile pins every peer the project still installs. A host peer is optional,
+ * so a peer the project no longer installs has no entry there; its exact
+ * declaration is then the only pin. A range without a locked version fails
+ * closed.
+ */
+export function declaredPeerVersions(
+	peerDependencies: Record<string, string>,
+	bunLockText: string,
+): Map<string, string> {
+	const resolved = lockedVersions(
+		bunLockText,
+		Object.keys(peerDependencies).filter((name) =>
+			topLevelEntryPattern(name).test(bunLockText),
+		),
+	);
+	for (const [name, range] of Object.entries(peerDependencies)) {
+		if (resolved.has(name)) continue;
+		if (!EXACT_PEER_VERSION.test(range)) {
+			throw new Error(
+				`host peer ${name} is not resolved in the source lockfile and ${range} is not an exact version`,
+			);
+		}
+		resolved.set(name, range);
+	}
+	return resolved;
 }
 
 /**
@@ -1752,7 +1790,7 @@ function runAcceptance(
 		mkdirSync(consumer, { recursive: true });
 		const bunLockText = readFileSync(join(source, "bun.lock"), "utf8");
 		const hostPeers = installedManifest.peerDependencies ?? {};
-		const lockedPeers = lockedVersions(bunLockText, Object.keys(hostPeers));
+		const lockedPeers = declaredPeerVersions(hostPeers, bunLockText);
 		const peers = pinnedPeerSpecs(hostPeers, lockedPeers);
 		const overrides = consumerOverrides(lockedPeers);
 		writeFileSync(
@@ -1795,7 +1833,14 @@ function runAcceptance(
 				if (childPackage) installed.set(child, childPackage);
 			}
 		}
-		const closureLock = lockedVersions(bunLockText, [...installed.keys()]);
+		// An optional peer the project no longer installs has no lockfile entry;
+		// validatePeerClosure falls back to that peer's declared range.
+		const closureLock = lockedVersions(
+			bunLockText,
+			[...installed.keys()].filter((peer) =>
+				topLevelEntryPattern(peer).test(bunLockText),
+			),
+		);
 		try {
 			validateInstalledVersions(
 				new Map(
