@@ -44,7 +44,7 @@ Full list: [Security and privacy](docs/behavior.md#security-and-privacy).
 
 ## Compatibility
 
-Built against `@opencode/plugin` `2.2.5`, which is an optional peer dependency supplied by the OpenCode host and not installed with the package. No real host smoke has been run on that stack; earlier validation (OpenCode `2.1.4`, `2.2.0`–`2.2.2`) is historical and doesn't transfer. The Claude Code collector is verified only on macOS arm64 with CLI `2.1.308`. The Desktop GUI is experimental and verified only as listed in [Desktop GUI smoke results](docs/support.md#desktop-gui-smoke-results). Web, V1, and forks are unsupported.
+Built against `@opencode/plugin` `2.2.5`, which, like the other host packages (`@opencode/theme`, `@opentui/core`, `@opentui/solid`, `solid-js`), is an optional peer dependency supplied by the OpenCode host and not installed with the package. No real host smoke has been run on that stack; earlier validation (OpenCode `2.1.4`, `2.2.0`–`2.2.2`) is historical and doesn't transfer. The Claude Code collector is verified only on macOS arm64 with CLI `2.1.308`. The Desktop GUI is experimental and verified only as listed in [Desktop GUI smoke results](docs/support.md#desktop-gui-smoke-results). Web, V1, and forks are unsupported.
 
 ## Development
 

@@ -53,6 +53,18 @@
   "peerDependenciesMeta": {
     "@opencode/plugin": {
       "optional": true
+    },
+    "@opencode/theme": {
+      "optional": true
+    },
+    "@opentui/core": {
+      "optional": true
+    },
+    "@opentui/solid": {
+      "optional": true
+    },
+    "solid-js": {
+      "optional": true
     }
   },
   "devDependencies": {
