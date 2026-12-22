@@ -4,6 +4,8 @@
 [![license](https://img.shields.io/npm/l/opencode-providers-usage.svg)](https://github.com/mihaellenic/opencode-providers-usage/blob/main/LICENSE)
 [![made for OpenCode](https://img.shields.io/badge/made%20for-OpenCode%20V2-1024D3)](https://opencode.ai/docs/plugins/)
 
+Provider quota and usage for OpenCode: a sidebar card and dashboard showing only what each provider actually reports.
+
 **How much quota do you have left on each provider?**
 
 Provider quota for the OpenCode **terminal** and **desktop**: a sidebar card and a full-page dashboard showing only what each provider actually reports. No token estimates, guessed allowances, or inferred refills.
@@ -42,7 +44,7 @@ Full list: [Security and privacy](docs/behavior.md#security-and-privacy).
 
 ## Compatibility
 
-Built against `@opencode/plugin` `2.2.5`. No real host smoke has been run on that stack; earlier validation (OpenCode `2.1.4`, `2.2.0`–`2.2.2`) is historical and doesn't transfer. The Claude Code collector is verified only on macOS arm64 with CLI `2.1.308`. The Desktop GUI is experimental and verified only as listed in [Desktop GUI smoke results](docs/support.md#desktop-gui-smoke-results). Web, V1, and forks are unsupported.
+Built against `@opencode/plugin` `2.2.5`, which is an optional peer dependency supplied by the OpenCode host and not installed with the package. No real host smoke has been run on that stack; earlier validation (OpenCode `2.1.4`, `2.2.0`–`2.2.2`) is historical and doesn't transfer. The Claude Code collector is verified only on macOS arm64 with CLI `2.1.308`. The Desktop GUI is experimental and verified only as listed in [Desktop GUI smoke results](docs/support.md#desktop-gui-smoke-results). Web, V1, and forks are unsupported.
 
 ## Development
 

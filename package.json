@@ -1,6 +1,11 @@
 {
   "name": "opencode-providers-usage",
   "version": "0.2.2",
+  "description": "Provider quota and usage for OpenCode: a sidebar card and dashboard showing only what each provider actually reports.",
+  "keywords": [
+    "opencode",
+    "opencode-plugin"
+  ],
   "license": "MIT",
   "author": "Mihael Lenic",
   "repository": {
@@ -38,16 +43,20 @@
     "./rpc": "./dist/rpc.js",
     "./gui-experimental": "./dist/gui-experimental.cjs"
   },
-  "dependencies": {
-    "@opencode/plugin": "2.2.5"
-  },
   "peerDependencies": {
+    "@opencode/plugin": "2.2.5",
     "@opencode/theme": "2.2.5",
     "@opentui/core": ">=0.8.0",
     "@opentui/solid": ">=0.8.0",
     "solid-js": ">=1.9.18"
   },
+  "peerDependenciesMeta": {
+    "@opencode/plugin": {
+      "optional": true
+    }
+  },
   "devDependencies": {
+    "@opencode/plugin": "2.2.5",
     "@babel/core": "7.29.7",
     "@babel/preset-typescript": "7.27.1",
     "@biomejs/biome": "2.6.3",
@@ -58,7 +67,13 @@
     "happy-dom": "21.0.4",
     "solid-js": "1.9.18",
     "typescript": "7.0.2",
-    "vite": "7.3.7",
+    "vite": "7.3.8",
     "vite-plugin-solid": "2.11.14"
+  },
+  "overrides": {
+    "cross-spawn": "7.1.2",
+    "parse5": "8.1.1",
+    "tar": "8.0.5",
+    "ws": "8.23.1"
   }
 }

@@ -6,6 +6,10 @@ import { claudeAllWindowsReset } from "./usage-shared";
 
 export const CLAUDE_AGENT_PROVIDER_ID = "claude-agent";
 export const CLAUDE_SIDEBAR_FLOOR_MS = 60_000;
+/** A completed step collects at most once per this floor, from attempt start. */
+export const CLAUDE_SIDEBAR_COMPLETION_FLOOR_MS = 15_000;
+/** While selected and otherwise idle, the card re-collects this often. */
+export const CLAUDE_SIDEBAR_POLL_MS = 300_000;
 /** Backoff delays for consecutive failed collections; the last one is the cap. */
 export const CLAUDE_SIDEBAR_RETRY_CAP_MS = 60_000;
 export const CLAUDE_SIDEBAR_RETRY_DELAYS_MS = [
@@ -33,8 +37,10 @@ export type ClaudeSidebarState =
 export type ClaudeSidebarController = {
 	/** Called whenever the selected provider becomes / stops being claude-agent. */
 	select(active: boolean): void;
-	/** Activity or step-completion signal. */
+	/** Activity signal: collects at most once per floor. */
 	trigger(): void;
+	/** A model step ended: collects at the completion floor, trailing the last one. */
+	completed(): void;
 	state(): ClaudeSidebarState;
 	dispose(): void;
 };
@@ -46,8 +52,11 @@ const FAILED: ClaudeSidebarState = { status: "failed" };
  * Sidebar collection policy for the Claude Code card. Collection runs only
  * while the claude-agent provider is selected: selecting it always collects,
  * while triggers collect at most once per floor, measured from the start of
- * the previous attempt, and never overlap an in-flight collection. A late
- * result from an aborted, superseded, or timed-out collection is dropped.
+ * the previous attempt, and never overlap an in-flight collection. A completed
+ * step uses a shorter floor instead, and a completion inside it leaves one
+ * trailing timer so the last step of a burst still collects; while selected
+ * and otherwise idle the card also re-collects on a slow poll. A late result
+ * from an aborted, superseded, or timed-out collection is dropped.
  *
  * A failed collection keeps the last good figures while at least one window
  * has not reset yet, so a lost reply after sleep does not blank the card, and
@@ -77,8 +86,12 @@ export function createClaudeSidebarController(options: {
 	let failures = 0;
 	let quickFailures = 0;
 	let retry: unknown | undefined;
+	let trailing: unknown | undefined;
+	let poll: unknown | undefined;
 	let watchdog: unknown | undefined;
 	let abandonAttempt: (() => void) | undefined;
+	/** A step ended since the last attempt started. */
+	let dirty = false;
 
 	const setState = (next: ClaudeSidebarState): void => {
 		if (next === state) return;
@@ -96,6 +109,18 @@ export function createClaudeSidebarController(options: {
 		if (watchdog === undefined) return;
 		options.clearTimer(watchdog);
 		watchdog = undefined;
+	};
+
+	const clearTrailing = (): void => {
+		if (trailing === undefined) return;
+		options.clearTimer(trailing);
+		trailing = undefined;
+	};
+
+	const clearPoll = (): void => {
+		if (poll === undefined) return;
+		options.clearTimer(poll);
+		poll = undefined;
 	};
 
 	const scheduleRetry = (delay: number): void => {
@@ -160,6 +185,9 @@ export function createClaudeSidebarController(options: {
 
 	const start = (): void => {
 		clearRetry();
+		clearTrailing();
+		dirty = false;
+		armPoll();
 		const controller = new AbortController();
 		const request = ++generation;
 		let settled = false;
@@ -193,6 +221,7 @@ export function createClaudeSidebarController(options: {
 				return;
 			}
 			succeed(usage);
+			pump();
 		};
 		new Promise<ClaudeUsage | null>((resolve) =>
 			resolve(options.collect(controller.signal)),
@@ -202,8 +231,67 @@ export function createClaudeSidebarController(options: {
 		);
 	};
 
+	/** Keeps one idle poll armed while the card is selected. */
+	const armPoll = (): void => {
+		clearPoll();
+		if (disposed || !active) return;
+		poll = options.setTimer(() => {
+			poll = undefined;
+			if (disposed || !active) return;
+			// The watchdog timer pauses across sleep, so an attempt from
+			// before the sleep can still be in flight here.
+			if (abandonStaleAttempt()) {
+				armPoll();
+				return;
+			}
+			start();
+		}, CLAUDE_SIDEBAR_POLL_MS);
+	};
+
+	/**
+	 * The one place a completion-driven collection runs. Inside the completion
+	 * floor it leaves a single trailing timer for the rest of it, so a burst of
+	 * steps lands one attempt after the last of them.
+	 */
+	const pump = (): void => {
+		if (disposed || !active || !dirty) return;
+		// The in-flight settle pumps again; a pending retry owns its attempt.
+		if (inFlight !== undefined || retry !== undefined) return;
+		const elapsed =
+			lastAttemptStart === undefined
+				? Number.POSITIVE_INFINITY
+				: options.now() - lastAttemptStart;
+		if (elapsed >= CLAUDE_SIDEBAR_COMPLETION_FLOOR_MS) {
+			start();
+			return;
+		}
+		if (trailing !== undefined) return;
+		trailing = options.setTimer(() => {
+			trailing = undefined;
+			pump();
+		}, CLAUDE_SIDEBAR_COMPLETION_FLOOR_MS - elapsed);
+	};
+
+	/**
+	 * Drops an attempt that outlived its watchdog by wall clock, since that
+	 * timer pauses across sleep. Returns true while the slot is still busy.
+	 */
+	const abandonStaleAttempt = (): boolean => {
+		if (inFlight === undefined) return false;
+		if (
+			lastAttemptStart !== undefined &&
+			options.now() - lastAttemptStart >= CLAUDE_SIDEBAR_ATTEMPT_TIMEOUT_MS
+		) {
+			abandonAttempt?.();
+		}
+		return inFlight !== undefined;
+	};
+
 	const abortInFlight = (): void => {
 		clearWatchdog();
+		clearTrailing();
+		clearPoll();
+		dirty = false;
 		inFlight?.abort();
 		inFlight = undefined;
 		abandonAttempt = undefined;
@@ -215,6 +303,9 @@ export function createClaudeSidebarController(options: {
 			if (disposed || next === active) return;
 			active = next;
 			clearRetry();
+			clearTrailing();
+			clearPoll();
+			dirty = false;
 			failures = 0;
 			quickFailures = 0;
 			if (next) {
@@ -227,24 +318,23 @@ export function createClaudeSidebarController(options: {
 		},
 		trigger() {
 			if (!active || disposed) return;
-			if (inFlight !== undefined) {
-				// The watchdog timer pauses while the machine sleeps, so an attempt
-				// from before the sleep can outlive its bound by hours. The wall
-				// clock still shows it.
-				if (
-					lastAttemptStart === undefined ||
-					options.now() - lastAttemptStart < CLAUDE_SIDEBAR_ATTEMPT_TIMEOUT_MS
-				)
-					return;
-				abandonAttempt?.();
-				if (inFlight !== undefined) return;
-			}
+			// The watchdog timer pauses while the machine sleeps, so an attempt
+			// from before the sleep can outlive its bound by hours. The wall
+			// clock still shows it.
+			if (abandonStaleAttempt()) return;
 			if (
 				lastAttemptStart !== undefined &&
 				options.now() - lastAttemptStart < CLAUDE_SIDEBAR_FLOOR_MS
 			)
 				return;
 			start();
+		},
+		completed() {
+			if (!active || disposed) return;
+			dirty = true;
+			// The in-flight settle pumps; an abandoned one scheduled its retry.
+			if (inFlight !== undefined && abandonStaleAttempt()) return;
+			pump();
 		},
 		state() {
 			return state;

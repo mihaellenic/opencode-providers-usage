@@ -60,15 +60,22 @@ has already been imported.
   The first two failures that return in under 1 s never reached the CLI (the
   host was still reloading the plugin after idle), so they retry after 1 s and
   2 s instead and do not use up that sequence. An attempt still pending after
-  35 s by the wall clock is abandoned on the next input, even if the machine
-  slept and its timer never fired.
+  35 s by the wall clock is abandoned on the next trigger or step end, even if
+  the machine slept and its timer never fired.
   Collection starts on every (re)selection; later input, terminal focus,
-  route/session change and model-step completion start one only if 60 seconds
-  have passed since the previous attempt started. When every window of the
-  displayed reading has reset, the sidebar refreshes once, still subject to that
-  60-second minimum. The experimental Desktop GUI summary shows the same card
-  and 60-second collection floor. See
-  [Claude Code usage](#claude-code-usage).
+  route/session change, model change and model-step start collect only if 60
+  seconds have passed since the previous attempt started. A model step ending or
+  failing collects once at least 15 seconds have passed since the previous
+  attempt started; inside that window one deferred collection runs at the
+  15-second mark, so the last step of a burst is counted. Collections never
+  overlap, and a step end does not shorten a failed collection's pending retry
+  (1/2 s quick, then 5/15/30/60 s). While the card is selected and nothing else
+  collects, one collection runs every 5 minutes, measured from the start of the
+  previous attempt. Each selected TUI spawns its own `claude -p /usage`; the poll
+  stops when the card is deselected. When every window of the displayed reading
+  has reset, the sidebar refreshes once, still subject to the 60-second minimum.
+  The experimental Desktop GUI summary shows the same card and collection rules.
+  See [Claude Code usage](#claude-code-usage).
 - `Show provider usage` (`provider-quota.usage`) opens the full page. The slash
   command is `/usage`; if that name is occupied at setup the plugin registers
   `/provider-usage` instead. The page renders one framed card per connected
@@ -140,9 +147,11 @@ No UI action triggers a model request or an inference call.
 - Successful reads do **not** schedule polling. While idle, the sidebar keeps the
   last fully successful figures, even beyond normal expiry or a reported reset.
   It never estimates a refill. History is server-runtime memory only. The
-  `claude-agent` card has its own 60-second collection floor and retry backoff
-  (see [Terminal UI](#terminal-ui)), makes no polling after a successful read,
-  and repaints its reset countdowns on a display timer without collecting.
+  `claude-agent` card has its own collection rules and retry backoff (see
+  [Terminal UI](#terminal-ui)): a 60-second floor for input, focus, route, model
+  change and step start, a 15-second floor with one deferred run for step ends,
+  and a 5-minute poll while selected. It repaints its reset countdowns on a
+  display timer without collecting.
 - Failed/partial refreshes retain that coherent history. `Data might be stale`
   appears only when the oldest figure is **over 30 minutes old** and refreshes
   have failed continuously for **at least 3 minutes**. Time passing alone can

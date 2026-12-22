@@ -184,7 +184,12 @@ export function subscribeQuotaActivity(
 					event.data.sessionID,
 					event.data.assistantMessageID,
 				]);
-				if (!finished.has(key)) steps.set(key, event.data.model.providerID);
+				if (!finished.has(key)) {
+					const providerID = event.data.model.providerID;
+					steps.set(key, providerID);
+					if (!disposed && providerID === CLAUDE_AGENT_PROVIDER_ID)
+						driver.activity(providerID);
+				}
 			}),
 		);
 		const complete = (event: {
@@ -841,7 +846,7 @@ export function setupQuotaTui(context: QuotaTuiContext): () => void {
 					: activityDriver?.activity(id),
 			completed: (id) =>
 				id === CLAUDE_AGENT_PROVIDER_ID
-					? claudeController.trigger()
+					? claudeController.completed()
 					: activityDriver?.completed(id),
 			observe: (id, fetchedAt, revision) =>
 				activityDriver?.observe(id, fetchedAt, revision),

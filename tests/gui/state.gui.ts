@@ -13,6 +13,10 @@ import {
 	type QuotaListResult,
 	type QuotaUpdatedEvent,
 } from "../../src/rpc";
+import {
+	CLAUDE_SIDEBAR_COMPLETION_FLOOR_MS,
+	CLAUDE_SIDEBAR_POLL_MS,
+} from "../../src/ui/claude-sidebar";
 import { fakeClock, fakeRpc, fakeSession } from "./fakes";
 
 function viewFor(id: string): QuotaGetResult {
@@ -970,13 +974,66 @@ describe("usage controller", () => {
 			h.session.emit({ kind: "input" });
 			h.session.emit({ kind: "focus" });
 			h.session.emit({ kind: "step-started", providerID: CLAUDE });
-			h.session.emit({ kind: "step-finished", providerID: CLAUDE });
 			expect(counts(h).claude).toBe(1);
 			h.clock.advance(1);
 			h.session.emit({ kind: "input" });
 			expect(counts(h).claude).toBe(2);
+		});
+
+		test("a step end collects at the completion floor, before the trigger floor", async () => {
+			const h = setup({ provider: CLAUDE });
+			h.session.setVisible(true);
+			h.rpc.resolve("claudeCodeUsage", usage(5_000_000));
+			await flush();
+			h.clock.advance(CLAUDE_SIDEBAR_COMPLETION_FLOOR_MS);
 			h.session.emit({ kind: "step-finished", providerID: CLAUDE });
 			expect(counts(h).claude).toBe(2);
+			h.rpc.resolve("claudeCodeUsage", usage(5_000_000));
+			await flush();
+			h.clock.advance(CLAUDE_SIDEBAR_COMPLETION_FLOOR_MS);
+			h.session.emit({ kind: "step-failed", providerID: CLAUDE });
+			expect(counts(h).claude).toBe(3);
+		});
+
+		test("a step end inside the completion floor leaves one trailing collect", async () => {
+			const h = setup({ provider: CLAUDE });
+			h.session.setVisible(true);
+			h.rpc.resolve("claudeCodeUsage", usage(5_000_000));
+			await flush();
+			h.clock.advance(5_000);
+			h.session.emit({ kind: "step-finished", providerID: CLAUDE });
+			h.session.emit({ kind: "step-failed", providerID: CLAUDE });
+			expect(counts(h).claude).toBe(1);
+			h.clock.advance(CLAUDE_SIDEBAR_COMPLETION_FLOOR_MS - 5_000 - 1);
+			expect(counts(h).claude).toBe(1);
+			h.clock.advance(1);
+			expect(counts(h).claude).toBe(2);
+		});
+
+		test("a step end never overlaps an in-flight collection", async () => {
+			const h = setup({ provider: CLAUDE });
+			h.session.setVisible(true);
+			h.clock.advance(CLAUDE_SIDEBAR_COMPLETION_FLOOR_MS);
+			h.session.emit({ kind: "step-finished", providerID: CLAUDE });
+			h.session.emit({ kind: "step-failed", providerID: CLAUDE });
+			expect(counts(h).claude).toBe(1);
+			h.rpc.resolve("claudeCodeUsage", usage(5_000_000));
+			await flush();
+			expect(counts(h).claude).toBe(2);
+			h.session.emit({ kind: "step-finished", providerID: CLAUDE });
+			expect(counts(h).claude).toBe(2);
+		});
+
+		test("other providers' step events never collect the Claude card", async () => {
+			const h = setup({ provider: CLAUDE });
+			h.session.setVisible(true);
+			h.clock.advance(CLAUDE_SIDEBAR_COMPLETION_FLOOR_MS);
+			h.session.emit({ kind: "step-finished", providerID: "a" });
+			h.session.emit({ kind: "step-failed", providerID: "a" });
+			expect(counts(h).claude).toBe(1);
+			h.clock.advance(CLAUDE_SIDEBAR_COMPLETION_FLOOR_MS);
+			h.session.emit({ kind: "step-finished", providerID: "a" });
+			expect(counts(h).claude).toBe(1);
 		});
 
 		test("a model change inside claude-agent is a throttled trigger", async () => {
@@ -991,14 +1048,20 @@ describe("usage controller", () => {
 			expect(counts(h).claude).toBe(2);
 		});
 
-		test("never polls while idle", async () => {
+		test("polls every 5 minutes while selected and idle, never while hidden", async () => {
 			const h = setup({ provider: CLAUDE });
 			h.session.setVisible(true);
 			h.rpc.resolve("claudeCodeUsage", usage(50_000_000));
 			await flush();
-			h.clock.advance(1_000_000);
-			await flush();
-			expect(counts(h)).toEqual({ list: 0, get: 0, refresh: 0, claude: 1 });
+			expect(counts(h).claude).toBe(1);
+			h.clock.advance(CLAUDE_SIDEBAR_POLL_MS - 1);
+			expect(counts(h).claude).toBe(1);
+			h.clock.advance(1);
+			expect(counts(h).claude).toBe(2);
+			h.session.setVisible(false);
+			expect(h.clock.pending()).toBe(0);
+			h.clock.advance(10 * CLAUDE_SIDEBAR_POLL_MS);
+			expect(counts(h).claude).toBe(2);
 		});
 
 		test("reselecting claude-agent collects again regardless of the floor", async () => {

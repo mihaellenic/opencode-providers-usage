@@ -106,10 +106,16 @@ describe("package manifest", () => {
 		}
 	});
 
-	test("lets source resolve seroval through solid-js and never overrides it", () => {
+	test("pins only vulnerable dev-lockfile transitives and never overrides seroval", () => {
 		// Solid 1.9.18 declares the patched seroval range itself. A source-only
 		// override would not protect downstream consumers, so none may exist.
-		expect(manifest.overrides).toBeUndefined();
+		expect(manifest.overrides).toEqual({
+			"cross-spawn": "7.1.2",
+			parse5: "8.1.1",
+			tar: "8.0.5",
+			ws: "8.23.1",
+		});
+		expect(manifest.overrides.seroval).toBeUndefined();
 	});
 
 	test("minimum peers exclude the vulnerable pre-0.8.0 and pre-1.9.18 hosts", () => {
