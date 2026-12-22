@@ -21,6 +21,7 @@ import {
 	consumerManifest,
 	consumerOverrides,
 	createArtifactMetadata,
+	declaredPeerVersions,
 	type InstalledPackage,
 	lockedVersions,
 	parseAcceptanceArgs,
@@ -856,6 +857,43 @@ describe("lockedVersions", () => {
 		const nestedOnly = `{"packages": {"@opencode/theme/@opentui/core": ["@opentui/core@0.7.0", "", {}, "sha512-n"]}}`;
 		expect(() => lockedVersions(nestedOnly, ["@opentui/core"])).toThrow(
 			"no locked version for @opentui/core",
+		);
+	});
+});
+
+describe("declaredPeerVersions", () => {
+	const lockWithTheme = `{
+  "packages": {
+    "@opencode/plugin": ["@opencode/plugin@2.2.5", "", {}, "sha512-a"],
+    "@opencode/theme": ["@opencode/theme@2.2.5", "", {}, "sha512-e"],
+    "@opentui/core": ["@opentui/core@0.8.0", "", {}, "sha512-b"],
+    "@opentui/solid": ["@opentui/solid@0.8.0", "", {}, "sha512-c"],
+    "solid-js": ["solid-js@1.9.18", "", {}, "sha512-d"],
+  },
+}`;
+	const withoutTheme = lockWithTheme.replace(
+		/^ {4}"@opencode\/theme".*\n/m,
+		"",
+	);
+
+	test("pins a locked peer and an absent optional peer to its exact declaration", () => {
+		const expected = new Map([
+			["@opencode/theme", "2.2.5"],
+			["@opentui/core", "0.8.0"],
+			["@opentui/solid", "0.8.0"],
+			["solid-js", "1.9.18"],
+		]);
+		expect(declaredPeerVersions(PEERS, lockWithTheme)).toEqual(expected);
+		expect(declaredPeerVersions(PEERS, withoutTheme)).toEqual(expected);
+	});
+
+	test("fails closed when an absent peer is declared as a range", () => {
+		const withoutSolid = lockWithTheme.replace(
+			/^ {4}"@opentui\/solid".*\n/m,
+			"",
+		);
+		expect(() => declaredPeerVersions(PEERS, withoutSolid)).toThrow(
+			"@opentui/solid is not resolved in the source lockfile",
 		);
 	});
 });

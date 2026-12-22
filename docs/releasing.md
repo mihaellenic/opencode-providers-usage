@@ -119,8 +119,9 @@ It then:
 - Installs the tarball in a scratch production consumer with the host peers and
   lifecycle scripts disabled, imports the four terminal export paths, and resolves the
   experimental GUI export. Resolution is not a GUI load test.
-- Audits that consumer's production tree with `npm audit --omit=dev`, not the
-  repository.
+- Installs the tarball alone, without host peers or overrides, in a second scratch
+  consumer and audits that production tree with `npm audit --omit=dev`. Host peers are
+  supplied by OpenCode, so their advisories do not block a release.
 - Preserves the accepted tarball and its hashes in `artifact.json`, whose fields are
   `name`, `version`, `filename`, `path`, `integrity`, `shasum`, and `sha256`.
   `artifact.json` does not contain a commit; acceptance prints the source commit in its
