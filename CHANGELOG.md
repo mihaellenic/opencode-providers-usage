@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.3](https://github.com/mihaellenic/opencode-providers-usage/compare/v0.2.2...v0.2.3) (2026-12-22)
+
+
+### Bug Fixes
+
+* **deps:** make @opencode/plugin an optional peer and clear audit advisories ([623029a](https://github.com/mihaellenic/opencode-providers-usage/commit/623029a99d275cd77c89c37b59e89d328d84593c))
+* sidebar usage collection and dependency advisories ([56da66c](https://github.com/mihaellenic/opencode-providers-usage/commit/56da66c1a01cc3da91e5b98ef5367cd436a4b06f))
+* **ui:** collect Claude sidebar usage after model steps and on a 5-minute poll ([ca083e0](https://github.com/mihaellenic/opencode-providers-usage/commit/ca083e0bc15d066bfd3cfc2b105967b8536a219c))
+
 ## [0.2.2](https://github.com/mihaellenic/opencode-providers-usage/compare/v0.2.1...v0.2.2) (2026-11-30)
 
 
