@@ -15,6 +15,13 @@ const SESSION_LINE =
 const WEEK_LINE =
 	"Current week (all models): 64% used · resets Jun 19 at 9:43am (America/Chicago)";
 
+// CLI 2.1.355 shape: an elapsed/remaining segment sits between the percentage
+// and the reset clause.
+const ELAPSED_SESSION_LINE =
+	"Current session: 37% used · 2h 3m of 5h · resets Jun 15 at 6:07pm (America/Chicago)";
+const ELAPSED_WEEK_LINE =
+	"Current week (all models): 64% used · day 5 of 7 · resets Jun 19 at 9:43am (America/Chicago)";
+
 // Sanitized shape of the independently confirmed print-mode JSON result. The
 // values are synthetic; the envelope and overall-line formats match the probe.
 const SANITIZED_RESULT = [
@@ -51,6 +58,12 @@ const SANITIZED_USAGE_JSON = JSON.stringify({
 describe("parseClaudeUsage", () => {
 	test("parses both complete overall windows with exact reset instants", () => {
 		expect(parseClaudeUsage(SANITIZED_RESULT, NOW)).toEqual(EXPECTED_USAGE);
+	});
+
+	test("parses the optional elapsed segment before the reset clause", () => {
+		const screen = [ELAPSED_SESSION_LINE, ELAPSED_WEEK_LINE].join("\n");
+
+		expect(parseClaudeUsage(screen, NOW)).toEqual(EXPECTED_USAGE);
 	});
 
 	test("ignores model-specific windows", () => {
@@ -198,6 +211,15 @@ describe("parseClaudeUsage", () => {
 		[
 			"unverified separator variant",
 			[SESSION_LINE.replace(" · ", " | "), WEEK_LINE].join("\n"),
+			NOW,
+		],
+		[
+			"elapsed segment split across lines",
+			[
+				"Current session: 37% used · 2h 3m of 5h",
+				"· resets Jun 15 at 6:07pm (America/Chicago)",
+				WEEK_LINE,
+			].join("\n"),
 			NOW,
 		],
 		[

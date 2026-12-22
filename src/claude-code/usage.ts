@@ -276,15 +276,22 @@ const MONTH_INDEX: Readonly<Record<string, number>> = {
 const MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
 const PERCENT_PATTERN = "([0-9]{1,3}(?:\\.[0-9]+)?)";
+/**
+ * CLI 2.1.355 added an elapsed/remaining segment between the percentage and
+ * the reset clause. It is optional so older output still parses, cannot span
+ * lines or swallow the `·` separator, and stays non-capturing so the capture
+ * groups below keep their indices.
+ */
+const ELAPSED_SEGMENT_PATTERN = "(?: · [^·\\n]+)?";
 const RESET_PATTERN =
 	"([A-Za-z]{3}) ([0-9]{1,2})(?:, ([0-9]{4}))? at ([0-9]{1,2})(?::([0-9]{2}))?(am|pm) \\(([^()\\s]+)\\)";
 
 const SESSION_LINE = new RegExp(
-	`^Current session: ${PERCENT_PATTERN}% used · resets ${RESET_PATTERN}$`,
+	`^Current session: ${PERCENT_PATTERN}% used${ELAPSED_SEGMENT_PATTERN} · resets ${RESET_PATTERN}$`,
 	"gm",
 );
 const WEEK_LINE = new RegExp(
-	`^Current week \\(all models\\): ${PERCENT_PATTERN}% used · resets ${RESET_PATTERN}$`,
+	`^Current week \\(all models\\): ${PERCENT_PATTERN}% used${ELAPSED_SEGMENT_PATTERN} · resets ${RESET_PATTERN}$`,
 	"gm",
 );
 
